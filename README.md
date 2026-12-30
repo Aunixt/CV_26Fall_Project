@@ -45,7 +45,7 @@ python -m cv_agent replay runs/b-vlm --method direct
 python -m cv_agent replay runs/c-agent --method agent
 ```
 
-开发 Agent 时可按[开发顺序与六个离线场景](docs/Agent-Eval.md)检查提前退出、过滤误检、裁剪救回与误删，再用真实样本联调。
+开发 Agent 时可按[离线场景与提示词对照步骤](docs/Agent-Eval.md)检查提前退出、过滤误检、裁剪救回与误删。`run` 和 `replay` 默认使用开发策略 v2，传 `--agent-policy v1` 可复现旧模板和编号输入。
 
 ## 模块之间如何协作
 
@@ -68,7 +68,7 @@ docs/           课程文件、团队方案与运行手册
 
 - 改 SAM、编号或裁剪，只需保持原图像素坐标、稳定候选 ID 和返回类型一致。
 - 改 Qwen 通信逻辑，编辑 [qwen.py](cv_agent/language/qwen.py)。直接检测提示在 [direct.py](cv_agent/language/direct.py)，Agent 的三轮提示在 [prompts.py](cv_agent/agent/prompts.py)。
-- 改复核策略，在 [controller.py](cv_agent/agent/controller.py) 中使用模拟后端即可验证。四组对照通过 `predict_pair` 共用第一阶段状态。
+- [policy.py](cv_agent/agent/policy.py) 管理概念词检查、候选坐标和每轮上下文。[controller.py](cv_agent/agent/controller.py) 管理执行顺序、停止和调用预算。两组 Agent 通过 `predict_pair` 共享候选及核验决定。
 - 改指标，只读取已保存的数据。推理模块拿不到真值。若必须改公共字段，同步更新对应的样例、读写逻辑和测试。
 
 ## 合并前联调

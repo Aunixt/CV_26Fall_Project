@@ -1,5 +1,6 @@
 {
   "method": "all",
+  "agent_policy": "v2",
   "confidence": 0.4,
   "nms": 0.5,
   "model": "qwen3-vl-plus",

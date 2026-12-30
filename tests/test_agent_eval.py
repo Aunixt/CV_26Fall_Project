@@ -36,6 +36,8 @@ class TestAgentEval(unittest.TestCase):
         cases = read(self.out / "cases.jsonl")
         meta = report["config"]["config"]
         self.assertEqual(meta["mode"], "simulation")
+        self.assertEqual(meta["agent_policy"], "v2")
+        self.assertEqual(set(meta["prompts"]), {"plan", "verify", "review"})
         self.assertEqual(meta["responses_sha256"], digest(FIXTURES / "responses.jsonl"))
         self.assertEqual(cases.keys(), read(self.inputs).keys())
         self.assertEqual(
@@ -60,6 +62,13 @@ class TestAgentEval(unittest.TestCase):
         self.assertEqual(report["crop_regressions"], ["zoom-loss"])
         self.assertEqual(report["both_baselines_failed"], ["zoom-win"])
         self.assertEqual((report["removed_fp"], report["lost_tp"]), (2, 1))
+        self.assertEqual(report["stage_changes"]["verify"], dict(removed_fp=2, lost_tp=0))
+        self.assertEqual(report["stage_changes"]["review_crop"], dict(removed_fp=0, lost_tp=1))
+        self.assertEqual(report["stage_changes"]["review_full"], dict(removed_fp=0, lost_tp=1))
+        self.assertEqual(cases["zoom-win"]["stage_changes"]["review_full"]["lost_tp"], 1)
+        self.assertEqual(cases["zoom-win"]["stage_changes"]["review_crop"]["lost_tp"], 0)
+        self.assertEqual(cases["zoom-loss"]["stage_changes"]["review_crop"]["lost_tp"], 1)
+        self.assertEqual(cases["miss"]["detections"]["candidate_only"]["fn"], 1)
         self.assertEqual(report["physical_usage"]["vlm_calls"], 25)
         self.assertEqual(report["physical_usage"]["sam_calls"], 12)
         agent = report["methods"]["agent"]
@@ -76,6 +85,12 @@ class TestAgentEval(unittest.TestCase):
         row["agent"]["images"][2] = row["agent"]["images"][0]
         self.assert_invalid(path, rows, "invalid crop view")
 
+    def test_mixed_policy_is_not_a_single_experiment(self):
+        path = self.out / "traces.jsonl"
+        rows = read(path)
+        rows["empty"]["agent_policy"] = "v1"
+        self.assert_invalid(path, rows, "inconsistent agent policy")
+
     def test_invalid_usage_and_stop_reason(self):
         path = self.out / "agent_no_crop" / "predictions.jsonl"
         rows = read(path)
@@ -91,6 +106,13 @@ class TestAgentEval(unittest.TestCase):
         for trace in rows.values():
             for name in ("agent", "agent_no_crop"):
                 trace[name].pop("instruction", None)
+        self.assert_invalid(path, rows, "different review instruction")
+        config = self.out / "config.json"
+        meta = json.loads(config.read_text(encoding="utf8"))
+        del meta["config"]["agent_policy"]
+        config.write_text(dump(meta), encoding="utf8")
+        for trace in rows.values():
+            del trace["agent_policy"], trace["instructions"]
         path.write_text("\n".join(map(dump, rows.values())), encoding="utf8")
         report = compare(self.inputs, self.truth, self.out)
         self.assertEqual(report["review_instructions_checked"], 0)

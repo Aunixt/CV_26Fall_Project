@@ -5,12 +5,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
+from cv_agent.agent.controller import Controller
 from cv_agent.app.live import main as live
 from cv_agent.app.runner import run_baseline
-from cv_agent.app.wiring import run
+from cv_agent.app.wiring import agent_settings, run
 from cv_agent.core.io import digest, dump, read
 from cv_agent.evaluation.compare import compare
 from cv_agent.language.direct import Direct
+from cv_agent.language.qwen import Qwen
 from cv_agent.simulation import FakeSAM, FakeTools
 from cv_agent.vision.baseline import SamRaw
 from tests.fixtures import BOX, SAMPLE, Script
@@ -114,3 +116,43 @@ class TestIntegration(unittest.TestCase):
                 self.assertEqual(set(json.loads(config)["config"].get("prompts", {})), schemas)
                 if load_vlm.called:
                     self.assertEqual(set(load_vlm.call_args.kwargs["prompts"]), schemas)
+
+    def test_qwen_wire_text_and_shared_review_in_both_policies(self):
+        for version in ("v1", "v2"):
+            with (
+                self.subTest(version=version),
+                patch("cv_agent.language.qwen.encode_image", side_effect=lambda path: path),
+            ):
+                prompts = agent_settings("agent", version)["prompts"]
+                client = Qwen(
+                    "mock", "https://example.invalid/chat/completions", "fake", prompts=prompts
+                )
+                replies = [
+                    self.vlm.data["plan"],
+                    self.vlm.data["verify"],
+                    dict(keep=["c02"], reject=[]),
+                    dict(keep=[], reject=["c02"]),
+                ]
+                client._post = Mock(
+                    side_effect=[
+                        dict(
+                            choices=[dict(finish_reason="stop", message=dict(content=dump(reply)))],
+                            usage=dict(prompt_tokens=10, completion_tokens=2),
+                        )
+                        for reply in replies
+                    ]
+                )
+                agent = Controller(self.sam, client, FakeTools(), policy=version)
+                pair, trace = agent.predict_pair(SAMPLE)
+                self.assertEqual([p.boxes for p in pair], [[BOX], []])
+                calls = [
+                    call.args[0]["messages"][0]["content"] for call in client._post.call_args_list
+                ]
+                self.assertEqual(len(calls), 4)
+                self.assertEqual(calls[2][:-1], calls[3][:-1] + ["detail.png"])
+                self.assertEqual(calls[2][-1], calls[3][-1])
+                tasks = {**trace["instructions"], "review": trace["agent"]["instruction"]}
+                for content, stage in zip(calls, ("plan", "verify", "review", "review")):
+                    text = content[-1]["text"]
+                    self.assertTrue(text.startswith(prompts[stage]))
+                    self.assertTrue(text.endswith("Query: " + tasks[stage]))

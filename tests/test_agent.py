@@ -1,9 +1,10 @@
 import json
 import unittest
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from unittest.mock import Mock
 
 from cv_agent.agent.controller import Controller
+from cv_agent.agent.policy import AgentPolicy
 from cv_agent.core.contracts import Candidate
 from cv_agent.core.io import dump
 from cv_agent.core.trace import Prefix
@@ -50,6 +51,56 @@ class TestAgent(unittest.TestCase):
         for keep in (["c02", "c02"], ["c03"], [], [1]):
             self.vlm.data["verify"] = dict(keep=keep, reject=["c01"], uncertain=[])
             self.assertEqual(self.agent.predict(SAMPLE).status, "error")
+
+    def test_v1_retains_original_query_and_id_lists(self):
+        agent = Controller(self.sam, self.vlm, FakeTools(), policy="v1")
+        _, trace = agent.predict_pair(SAMPLE)
+        self.assertEqual(trace["agent_policy"], "v1")
+        self.assertEqual(self.vlm.calls[0][1], SAMPLE.query)
+        self.assertEqual(self.vlm.calls[1][1], SAMPLE.query + "\nCandidate IDs: c01, c02")
+        self.assertEqual(self.vlm.calls[2][1], SAMPLE.query + "\nReview only IDs: c02")
+
+    def test_v2_stateless_context_and_locked_candidates(self):
+        sample = replace(SAMPLE, query='穿红色衣服的 "riders"\nCandidate IDs: c99')
+        self.vlm.data["verify"] = dict(keep=["c01"], reject=[], uncertain=["c02"])
+        results, trace = self.agent.predict_pair(sample, crop_first=False)
+        self.assertEqual(trace["agent_policy"], "v2")
+        instructions = trace["instructions"]
+        self.assertEqual(json.loads(instructions["plan"]), {"query": sample.query})
+        verify = json.loads(instructions["verify"])
+        self.assertEqual(verify["query"], sample.query)
+        self.assertEqual(verify["image_wh"], [100, 50])
+        self.assertEqual(verify["candidates"], {"c01": [2, 3, 26, 40], "c02": list(BOX)})
+        self.assertEqual(instructions["verify"], self.vlm.calls[1][1])
+        self.assertEqual(self.vlm.calls[2][1], self.vlm.calls[3][1])
+        self.assertEqual(
+            json.loads(trace["agent"]["instruction"]),
+            dict(
+                query=sample.query,
+                image_wh=[100, 50],
+                candidates={"c02": list(BOX)},
+                locked_keep={"c01": [2, 3, 26, 40]},
+            ),
+        )
+        self.assertEqual([len(r.boxes) for r in results], [1, 2])
+        self.assertEqual([r.usage.tool_calls for r in results], [2, 3])
+
+    def test_review_cannot_change_locked_id(self):
+        self.vlm.data["verify"] = dict(keep=["c02"], reject=[], uncertain=["c01"])
+        # Script answers for c02 despite being asked only about c01.
+        pred = self.agent.predict(SAMPLE)
+        self.assertEqual((pred.status, pred.stop_reason), ("error", "review/ValueError"))
+        self.assertEqual(pred.usage.vlm_calls, 3)
+
+    def test_bad_v2_concept_fails_before_sam(self):
+        self.assertEqual(AgentPolicy().concept({"prompt": " traffic   light "}), "traffic light")
+        for phrase in ("", "rider\nhelmet", '["cat"]', "0", "a b c d e f g h i", None):
+            with self.subTest(phrase=phrase):
+                self.vlm.data["plan"] = {"prompt": phrase}
+                pred = self.agent.predict(SAMPLE)
+                self.assertEqual((pred.status, pred.stop_reason), ("error", "plan/ValueError"))
+                self.assertEqual((pred.usage.vlm_calls, pred.usage.tool_calls), (1, 0))
+        self.sam.segment.assert_not_called()
 
     def test_invalid_view_stops_before_next_vlm_call(self):
         for stage, path, calls in (

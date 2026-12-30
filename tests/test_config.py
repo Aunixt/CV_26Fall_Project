@@ -52,11 +52,27 @@ class TestPresets(TestCase):
         self.assertEqual((preview["dev"], preview["test"], preview["seed"]), (6, 150, 42))
         self.assertFalse(self.out.exists())
 
+    def test_agent_policy_preview_and_override(self):
+        for override, version in (([], "v2"), (["--agent-policy", "v1"], "v1")):
+            with redirect_stdout(StringIO()) as output:
+                live(self.args + ["--dry-run", *override])
+            config = json.loads(output.getvalue())["config"]
+            self.assertEqual(config["agent_policy"], version)
+            self.assertEqual(set(config["prompts"]), {"direct", "plan", "verify", "review"})
+            self.assertEqual("locked_keep" in config["prompts"]["review"], version == "v2")
+        with redirect_stdout(StringIO()) as output:
+            live(self.args + ["--method", "direct", "--dry-run"])
+        baseline = json.loads(output.getvalue())["config"]
+        self.assertNotIn("agent_policy", baseline)
+        self.assertEqual(set(baseline["prompts"]), {"direct"})
+        self.assertFalse(self.out.exists())
+
     def test_reject_unknown_duplicate_or_invalid(self):
         custom = self.out.parent / "bad.json"
         for content in (
             '{"confidence":true}',
             '{"nms":1.1}',
+            '{"agent_policy":"unregistered"}',
             '{"model":" "}',
             '{"nms":NaN}',
             '{"allow_upload":true}',

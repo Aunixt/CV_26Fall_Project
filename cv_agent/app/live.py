@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 
-from cv_agent.app.wiring import run
+from cv_agent.app.wiring import AGENT_POLICIES, agent_settings, run
 from cv_agent.core.config import apply_preset, run_fields
 from cv_agent.core.contracts import METHODS
 from cv_agent.core.images import image_for
@@ -17,6 +17,7 @@ def main(argv=None, *, prog=None):
     parser.add_argument("inputs", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--method", choices=(*METHODS, "all"))
+    parser.add_argument("--agent-policy", choices=AGENT_POLICIES)
     parser.add_argument("--config", type=Path, help="JSON experiment defaults")
     parser.add_argument("--dry-run", action="store_true", help="print resolved parameters only")
     parser.add_argument("--temperature", type=float)
@@ -28,9 +29,9 @@ def main(argv=None, *, prog=None):
     parser.add_argument(
         "--allow-upload", action="store_true", help="send images to QWEN_ENDPOINT and incur charges"
     )
-    args = apply_preset(
-        parser, parser.parse_args(argv), run_fields((*METHODS, "all")), {"temperature": 0}
-    )
+    fields = run_fields((*METHODS, "all"))
+    fields["agent_policy"] = lambda x: x in AGENT_POLICIES
+    args = apply_preset(parser, parser.parse_args(argv), fields, {"temperature": 0})
     if args.method is None:
         parser.error("specify --method or set method in the preset")
     need_sam = args.method != "direct"
@@ -40,8 +41,13 @@ def main(argv=None, *, prog=None):
     if need_sam and (args.confidence is None or args.nms is None):
         parser.error("specify confidence and nms by preset or CLI")
     config = dict(mode="live", method=args.method, revision=args.revision)
+    config.update(agent_settings(args.method, args.agent_policy))
     if need_vlm:
         config.update(model=args.model, temperature=args.temperature, thinking=False)
+        if args.method in ("direct", "all"):
+            from cv_agent.language.direct import DIRECT_PROMPT
+
+            config.setdefault("prompts", {})["direct"] = DIRECT_PROMPT
     if need_sam:
         config.update(
             sam_checkpoint=args.checkpoint.name if args.checkpoint else None,
@@ -77,24 +83,13 @@ def main(argv=None, *, prog=None):
     if need_vlm:
         from cv_agent.language.qwen import Qwen
 
-        prompts = {}
-        if args.method in ("direct", "all"):
-            from cv_agent.language.direct import DIRECT_PROMPT
-
-            prompts["direct"] = DIRECT_PROMPT
-        if args.method != "direct":
-            from cv_agent.agent.prompts import AGENT_PROMPTS
-
-            prompts.update(AGENT_PROMPTS)
-
         vlm = Qwen(
             args.model,
             os.environ["QWEN_ENDPOINT"],
             os.environ["DASHSCOPE_API_KEY"],
-            prompts=prompts,
+            prompts=config["prompts"],
             temperature=args.temperature,
         )
-        config.update(prompts=prompts)
     if need_sam:
         from cv_agent.vision.sam3_backend import Sam3
 
