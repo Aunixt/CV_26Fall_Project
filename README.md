@@ -83,6 +83,8 @@ python -m cv_agent compare data/demo_inputs.jsonl data/demo_truth.jsonl runs/tea
 
 [依赖检查](tests/test_boundaries.py) 会在临时目录中移除其他业务模块的影响，验证独立入口。完整模拟才会同时加载各组代码。正式对照使用 `run --method all`，单独运行的 Agent 结果不能拼成共享候选的消融实验。
 
+[GitHub Actions 检查](.github/workflows/checks.yml) 在向 main 提交 Pull Request 或手动触发时运行。使用 Python 3.12 检查格式、模块依赖、单元测试和四组模拟，无需 GPU 或云端密钥。真实实验请使用已审核的提交和固定清单。
+
 ## 旧版迁移
 
 原有六条根目录脚本命令继续可用。它们只转发调用，开发时请修改包内代码。旧版 JSONL 和运行目录可直接复算。开发脚本中原来的 Python 导入路径需要更新，例如 `from contracts import Sample` 改为 `from cv_agent.core.contracts import Sample`，`from agent.controller import Controller` 改为 `from cv_agent.agent.controller import Controller`。原 experiment.py 中的 run 在 app/wiring.py，批处理与单组运行在 app/runner.py。
