@@ -1,0 +1,93 @@
+"""Run plan, SAM and verification once, then branch from the same candidate set."""
+
+from dataclasses import asdict
+
+from cv_agent.core.contracts import SAM, VLM, Prediction, Sample, VisualTools
+from cv_agent.core.geometry import checked_candidates
+from cv_agent.core.inference import Pass
+from cv_agent.core.trace import Prefix, partition
+
+
+class Controller:
+    def __init__(self, sam: SAM, vlm: VLM, tools: VisualTools, allow_crop=True):
+        self.sam, self.vlm, self.tools = sam, vlm, tools
+        self.allow_crop = allow_crop
+
+    def prepare(self, sample: Sample) -> Prefix:
+        run = Pass(sample)
+        prompt, candidates, overlay = "", (), None
+        try:
+            plan = run.ask(self.vlm, [sample.image_path], sample.query, "plan")
+            if not isinstance(plan, dict) or set(plan) != {"prompt"}:
+                raise ValueError("bad plan")
+            if not isinstance(plan["prompt"], str) or not plan["prompt"].strip():
+                raise ValueError("bad prompt")
+            prompt = plan["prompt"].strip()
+            raw = run.tool("segment", self.sam.segment, sample, prompt)
+            candidates = tuple(checked_candidates(sample, raw))
+            if not candidates:
+                return Prefix(sample, run.snapshot(), prompt)
+            overlay = run.tool("overlay", self.tools.overlay, sample, list(candidates))
+            ids = [c.id for c in candidates]
+            task = sample.query + "\nCandidate IDs: " + ", ".join(ids)
+            decision = run.ask(self.vlm, [sample.image_path, overlay], task, "verify")
+            partition(decision, ("keep", "reject", "uncertain"), ids)
+            return Prefix(
+                sample,
+                run.snapshot(),
+                prompt,
+                candidates,
+                overlay,
+                tuple(decision["keep"]),
+                tuple(decision["uncertain"]),
+            )
+        except Exception as exc:
+            failed = run.failure("agent", exc)
+            return Prefix(
+                sample, failed.usage, prompt, candidates, overlay, error=failed.stop_reason
+            )
+
+    def finish(self, state: Prefix, allow_crop: bool, trace=None) -> Prediction:
+        method = "agent" if allow_crop else "agent_no_crop"
+        sample = state.sample
+        run = Pass(sample, state.usage)
+        if state.error:
+            return run.result(method, [], state.error, "error")
+        if not state.candidates:
+            return run.result(method, [], "no_candidates")
+        keep = set(state.keep)
+        reason = "verified"
+        try:
+            if state.uncertain:
+                ids = list(state.uncertain)
+                views = [sample.image_path, state.overlay]
+                if allow_crop:
+                    views.append(
+                        run.tool("crop", self.tools.crop, sample, list(state.candidates), ids)
+                    )
+                task = sample.query + "\nReview only IDs: " + ", ".join(ids)
+                if trace is not None:
+                    trace["images"] = views.copy()
+                decision = run.ask(self.vlm, views, task, "review")
+                partition(decision, ("keep", "reject"), state.uncertain)
+                if trace is not None:
+                    trace["review"] = decision
+                keep.update(decision["keep"])
+                reason = "review_crop" if allow_crop else "review_full"
+            boxes = [c.box for c in state.candidates if c.id in keep]
+            return run.result(method, boxes, reason)
+        except Exception as exc:
+            return run.failure(method, exc)
+
+    def predict(self, sample: Sample) -> Prediction:
+        return self.finish(self.prepare(sample), self.allow_crop)
+
+    def predict_pair(self, sample: Sample, *, crop_first=True):
+        """Return the two predictions plus their shared serializable trace."""
+        prefix = self.prepare(sample)
+        trace = dict(sample_id=sample.sample_id, prefix=asdict(prefix), agent={}, agent_no_crop={})
+        predictions = []
+        for crop in (crop_first, not crop_first):
+            name = "agent" if crop else "agent_no_crop"
+            predictions.append(self.finish(prefix, crop, trace[name]))
+        return predictions, trace
