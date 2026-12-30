@@ -51,6 +51,22 @@ class TestAgent(unittest.TestCase):
             self.vlm.data["verify"] = dict(keep=keep, reject=["c01"], uncertain=[])
             self.assertEqual(self.agent.predict(SAMPLE).status, "error")
 
+    def test_invalid_view_stops_before_next_vlm_call(self):
+        for stage, path, calls in (
+            ("overlay", SAMPLE.image_path, 1),
+            ("crop", "numbered.png", 2),
+            ("crop", " ", 2),
+        ):
+            with self.subTest(stage=stage, path=path):
+                tools = Mock(wraps=FakeTools())
+                getattr(tools, stage).return_value = path
+                vlm = Script()
+                result = Controller(self.sam, vlm, tools).predict(SAMPLE)
+                self.assertEqual(
+                    (result.status, result.stop_reason), ("error", stage + "/ValueError")
+                )
+                self.assertEqual(len(vlm.calls), calls)
+
     def test_bad_candidates(self):
         for bad in (
             Candidate("c01", BOX, 0.5),

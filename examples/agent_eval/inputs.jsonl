@@ -1,0 +1,6 @@
+{"sample_id":"empty","image_path":"empty.png","width":100,"height":100,"query":"a sleeping dog"}
+{"sample_id":"filter","image_path":"filter.png","width":100,"height":100,"query":"red cars"}
+{"sample_id":"multi","image_path":"multi.png","width":100,"height":100,"query":"people wearing hats"}
+{"sample_id":"zoom-win","image_path":"zoom-win.png","width":100,"height":100,"query":"riders without helmets"}
+{"sample_id":"zoom-loss","image_path":"zoom-loss.png","width":100,"height":100,"query":"a cyclist holding a phone"}
+{"sample_id":"miss","image_path":"miss.png","width":100,"height":100,"query":"a person carrying a bag"}

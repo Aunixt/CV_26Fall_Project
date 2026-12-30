@@ -28,6 +28,8 @@ class Controller:
             if not candidates:
                 return Prefix(sample, run.snapshot(), prompt)
             overlay = run.tool("overlay", self.tools.overlay, sample, list(candidates))
+            if not isinstance(overlay, str) or not overlay.strip() or overlay == sample.image_path:
+                raise ValueError("invalid numbered overview")
             ids = [c.id for c in candidates]
             task = sample.query + "\nCandidate IDs: " + ", ".join(ids)
             decision = run.ask(self.vlm, [sample.image_path, overlay], task, "verify")
@@ -62,12 +64,14 @@ class Controller:
                 ids = list(state.uncertain)
                 views = [sample.image_path, state.overlay]
                 if allow_crop:
-                    views.append(
-                        run.tool("crop", self.tools.crop, sample, list(state.candidates), ids)
-                    )
+                    detail = run.tool("crop", self.tools.crop, sample, list(state.candidates), ids)
+                    if not isinstance(detail, str) or not detail.strip() or detail in views:
+                        raise ValueError("invalid crop view")
+                    views.append(detail)
                 task = sample.query + "\nReview only IDs: " + ", ".join(ids)
                 if trace is not None:
                     trace["images"] = views.copy()
+                    trace["instruction"] = task
                 decision = run.ask(self.vlm, views, task, "review")
                 partition(decision, ("keep", "reject"), state.uncertain)
                 if trace is not None:

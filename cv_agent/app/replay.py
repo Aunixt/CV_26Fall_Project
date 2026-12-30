@@ -6,30 +6,35 @@ from pathlib import Path
 
 from cv_agent.app.wiring import run
 from cv_agent.core.contracts import METHODS, Sample
-from cv_agent.core.io import dump
-from cv_agent.simulation import FakeSAM, FakeTools, FakeVLM
+from cv_agent.core.io import digest, dump, read
+from cv_agent.simulation import FakeSAM, FakeTools, FakeVLM, ScriptedBackend
 
 
 def main(argv=None, *, prog=None):
     parser = argparse.ArgumentParser(prog=prog, description=__doc__)
     parser.add_argument("out", nargs="?", type=Path, help="fresh run directory")
     parser.add_argument("--method", choices=(*METHODS, "all"), default="all")
+    parser.add_argument(
+        "--fixtures", type=Path, help="directory with inputs.jsonl and responses.jsonl"
+    )
     args = parser.parse_args(argv)
     if args.out:
-        inputs = Path("data/demo_inputs.jsonl")
-        if not inputs.is_file():
-            parser.error("missing data/demo_inputs.jsonl, run 'python -m cv_agent demo' first")
-        run(
-            inputs,
-            args.out,
-            FakeSAM(),
-            FakeVLM(),
-            FakeTools(),
-            method=args.method,
-            config={"mode": "simulation", "backend": "scripted-v1"},
-        )
+        config = {"mode": "simulation", "backend": "scripted-v1"}
+        if args.fixtures:
+            inputs = args.fixtures / "inputs.jsonl"
+            responses = args.fixtures / "responses.jsonl"
+            sam = vlm = ScriptedBackend(read(inputs), read(responses))
+            config.update(backend="fixtures-v1", responses_sha256=digest(responses))
+        else:
+            inputs = Path("data/demo_inputs.jsonl")
+            if not inputs.is_file():
+                parser.error("missing data/demo_inputs.jsonl, run 'python -m cv_agent demo' first")
+            sam, vlm = FakeSAM(), FakeVLM()
+        run(inputs, args.out, sam, vlm, FakeTools(), method=args.method, config=config)
         return
 
+    if args.fixtures:
+        parser.error("--fixtures requires an output directory")
     if args.method != "all":
         parser.error("supply an output directory for a single method")
     from cv_agent.agent.controller import Controller

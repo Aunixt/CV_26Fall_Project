@@ -29,6 +29,12 @@ def matches(pred, gt):
 
 
 def evaluate(inputs, truth, output):
+    summary, _ = evaluate_with_counts(inputs, truth, output)
+    return summary
+
+
+def evaluate_with_counts(inputs, truth, output):
+    """Use the same one-to-one matches for aggregate and per-sample metrics."""
     if not inputs or inputs.keys() != truth.keys() or inputs.keys() != output.keys():
         raise ValueError("empty or mismatched sample IDs")
     methods = {r["method"] for r in output.values()}
@@ -38,6 +44,7 @@ def evaluate(inputs, truth, output):
     err = []
     negatives = rejects = zero_fp = multi_tp = multi_gt = 0
     usage = []
+    counts = {}
     for k, s in inputs.items():
         sample = Sample(**s)
         row = output[k]
@@ -53,6 +60,7 @@ def evaluate(inputs, truth, output):
             [validate(b, sample.width, sample.height) for b in r["boxes"]] for r in (truth[k], row)
         )
         hit = matches(pred, gt)
+        counts[k] = dict(tp=hit, fp=len(pred) - hit, fn=len(gt) - hit)
         tp += hit
         fp += len(pred) - hit
         fn += len(gt) - hit
@@ -75,7 +83,7 @@ def evaluate(inputs, truth, output):
         else None
         for name in asdict(usage[0])
     }
-    return dict(
+    summary = dict(
         method=methods.pop(),
         n=n,
         tp=tp,
@@ -87,11 +95,13 @@ def evaluate(inputs, truth, output):
         mae=sum(map(abs, err)) / n,
         rmse=sqrt(sum(d * d for d in err) / n),
         exact=err.count(0) / n,
+        perfect_detection=sum(d["fp"] == d["fn"] == 0 for d in counts.values()) / n,
         zero_rejection=div(rejects, negatives),
         zero_fp=zero_fp,
         multi_recall=div(multi_tp, multi_gt),
         mean_usage=avg,
     )
+    return summary, counts
 
 
 def main(argv=None, *, prog=None):

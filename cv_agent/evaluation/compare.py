@@ -1,38 +1,101 @@
-"""Recompute a unified summary from saved predictions only. Never call a model."""
+"""Write summary.json and cases.jsonl from saved outputs without model calls."""
 
 import argparse
 import json
 from pathlib import Path
 
 from cv_agent.core.contracts import METHODS
-from cv_agent.core.io import digest, read
+from cv_agent.core.io import digest, dump, read
 from cv_agent.core.trace import Prefix, partition
-from cv_agent.evaluation.metrics import evaluate, matches
+from cv_agent.evaluation.metrics import evaluate_with_counts
+
+
+def _check_calls(usage, vlm, tools, key):
+    if (usage["vlm_calls"], usage["tool_calls"], usage["sam_calls"]) != (vlm, tools, 1):
+        raise ValueError("inconsistent agent call counts: " + key)
 
 
 def check_pair(trace, results, key):
     state = Prefix.from_dict(trace["prefix"])
+    steps = 2 if state.candidates else 1
+    _check_calls(trace["prefix"]["usage"], steps, steps, key)
+    if state.candidates and (
+        not isinstance(state.overlay, str)
+        or not state.overlay.strip()
+        or state.overlay == state.sample.image_path
+    ):
+        raise ValueError("invalid numbered overview: " + key)
+    # Legacy traces saved only images and decisions. Never mix the two formats in a pair.
+    if state.uncertain and any("instruction" in trace[m] for m in ("agent", "agent_no_crop")):
+        task = trace["agent"].get("instruction")
+        if (
+            not isinstance(task, str)
+            or not task.strip()
+            or task != trace["agent_no_crop"].get("instruction")
+        ):
+            raise ValueError("different review instruction: " + key)
     for name in ("agent", "agent_no_crop"):
         branch = trace[name]
+        result = results[name][key]
+        reason = "verified" if state.candidates else "no_candidates"
         keep = set(state.keep)
         if state.uncertain:
+            reason = "review_crop" if name == "agent" else "review_full"
             images = branch["images"]
             if len(images) != (3 if name == "agent" else 2) or images[:2] != [
                 state.sample.image_path,
                 state.overlay,
             ]:
                 raise ValueError("different review context: " + key)
+            if name == "agent" and (
+                not isinstance(images[2], str) or not images[2].strip() or images[2] in images[:2]
+            ):
+                raise ValueError("invalid crop view: " + key)
             partition(branch["review"], ("keep", "reject"), state.uncertain)
             keep.update(branch["review"]["keep"])
         elif branch:
             raise ValueError("unexpected review: " + key)
+        _check_calls(
+            result["usage"], steps + bool(state.uncertain), steps + (reason == "review_crop"), key
+        )
+        if result["stop_reason"] != reason:
+            raise ValueError("inconsistent agent stop reason: " + key)
         expected = [list(c.box) for c in state.candidates if c.id in keep]
-        if results[name][key]["boxes"] != expected:
+        if result["boxes"] != expected:
             raise ValueError("predictions inconsistent with trace: " + key)
     return [c.box for c in state.candidates]
 
 
 def compare(inputs_file, truth_file, run_dir):
+    summary, _ = compare_with_cases(inputs_file, truth_file, run_dir)
+    return summary
+
+
+def _describe_case(key, n_gt, stop_reason, detections):
+    correct = {name: d["fp"] == d["fn"] == 0 for name, d in detections.items()}
+    outcome = "not_triggered"
+    if stop_reason == "review_crop":
+        outcome = {
+            (True, False): "win",
+            (False, True): "regression",
+            (True, True): "both_correct",
+            (False, False): "both_incorrect",
+        }[correct["agent"], correct["agent_no_crop"]]
+    initial, final = detections["candidate_only"], detections["agent"]
+    return dict(
+        sample_id=key,
+        group="zero" if not n_gt else "single" if n_gt == 1 else "multi",
+        n_gt=n_gt,
+        stop_reason=stop_reason,
+        detections=detections,
+        removed_fp=initial["fp"] - final["fp"],
+        lost_tp=initial["tp"] - final["tp"],
+        crop_outcome=outcome,
+        agent_rescue=correct["agent"] and not correct["sam_raw"] and not correct["direct"],
+    )
+
+
+def compare_with_cases(inputs_file, truth_file, run_dir):
     folder = Path(run_dir)
     config = json.loads((folder / "config.json").read_text(encoding="utf8"))
     if not config["shared_prefix"] or config["inputs_sha256"] != digest(inputs_file):
@@ -43,17 +106,15 @@ def compare(inputs_file, truth_file, run_dir):
     traces = read(folder / "traces.jsonl")
     if inputs.keys() != traces.keys():
         raise ValueError("incomplete traces")
-    results, scores = {}, {}
+    results, scores, counts = {}, {}, {}
     for name in METHODS:
         rows = read(folder / name / "predictions.jsonl")
-        scores[name] = evaluate(inputs, truth, rows)
+        scores[name], counts[name] = evaluate_with_counts(inputs, truth, rows)
         if scores[name]["method"] != name:
             raise ValueError("wrong method in " + name)
         results[name] = rows
 
     candidates = {}
-    perfect_counts = dict.fromkeys(METHODS, 0)
-    triggered, wins, regressions, rescues = [], [], [], []
     actual = dict(
         vlm_calls=0, tool_calls=0, sam_calls=0, input_tokens=0, output_tokens=0, cost_cny=0
     )
@@ -74,41 +135,34 @@ def compare(inputs_file, truth_file, run_dir):
             else:
                 actual[field] += sum(values) - shared
 
-        def perfect(method):
-            pred, gt = results[method][key]["boxes"], truth[key]["boxes"]
-            return len(pred) == len(gt) == matches(pred, gt)
-
-        correct = {name: perfect(name) for name in METHODS}
-        for name in METHODS:
-            perfect_counts[name] += int(correct[name])
-        full, control = correct["agent"], correct["agent_no_crop"]
-        if full and not correct["sam_raw"] and not correct["direct"]:
-            rescues.append(key)
-        if prefix["uncertain"]:
-            triggered.append(key)
-            if full and not control:
-                wins.append(key)
-            if control and not full:
-                regressions.append(key)
-
-    for name, count in perfect_counts.items():
-        scores[name]["perfect_detection"] = count / len(inputs)
-    before = evaluate(inputs, truth, candidates)
+    before, counts["candidate_only"] = evaluate_with_counts(inputs, truth, candidates)
     del before["mean_usage"]  # a diagnostic, no separate inference
-    after = scores["agent"]
-    return dict(
+    cases = [
+        _describe_case(
+            key,
+            len(truth[key]["boxes"]),
+            results["agent"][key]["stop_reason"],
+            {name: rows[key] for name, rows in counts.items()},
+        )
+        for key in inputs
+    ]
+    triggered = [c["sample_id"] for c in cases if c["crop_outcome"] != "not_triggered"]
+    summary = dict(
         config=config,
         truth_sha256=digest(truth_file),
         methods=scores,
         candidate_only=before,
-        removed_fp=before["fp"] - after["fp"],
-        lost_tp=before["tp"] - after["tp"],
+        removed_fp=sum(c["removed_fp"] for c in cases),
+        lost_tp=sum(c["lost_tp"] for c in cases),
         triggered=triggered,
-        crop_wins=wins,
-        crop_regressions=regressions,
-        both_baselines_failed=rescues,
+        review_rate=len(triggered) / len(inputs),
+        review_instructions_checked=sum("instruction" in traces[k]["agent"] for k in triggered),
+        crop_wins=[c["sample_id"] for c in cases if c["crop_outcome"] == "win"],
+        crop_regressions=[c["sample_id"] for c in cases if c["crop_outcome"] == "regression"],
+        both_baselines_failed=[c["sample_id"] for c in cases if c["agent_rescue"]],
         physical_usage=actual,
     )
+    return summary, cases
 
 
 def main(argv=None, *, prog=None):
@@ -117,7 +171,10 @@ def main(argv=None, *, prog=None):
     parser.add_argument("truth")
     parser.add_argument("run_dir", type=Path)
     args = parser.parse_args(argv)
-    report = compare(args.inputs, args.truth, args.run_dir)
+    report, cases = compare_with_cases(args.inputs, args.truth, args.run_dir)
+    (args.run_dir / "cases.jsonl").write_text(
+        "".join(dump(row) + "\n" for row in cases), encoding="utf8"
+    )
     (args.run_dir / "summary.json").write_text(
         json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False), encoding="utf8"
     )
@@ -132,6 +189,10 @@ def main(argv=None, *, prog=None):
     print(
         "reviews:",
         len(report["triggered"]),
+        "crop wins:",
+        len(report["crop_wins"]),
+        "regressions:",
+        len(report["crop_regressions"]),
         "FP removed:",
         report["removed_fp"],
         "TP lost:",

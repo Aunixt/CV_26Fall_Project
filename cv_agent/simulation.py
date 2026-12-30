@@ -26,3 +26,23 @@ class FakeVLM:
             "review": {"keep": ["c02"], "reject": []},
         }[schema]
         return Reply(payload, 0, 0, 0.0)
+
+
+class ScriptedBackend:
+    """Replay SAM and VLM responses without using labels or relying on call order."""
+
+    def __init__(self, inputs, responses):
+        if not inputs or inputs.keys() != responses.keys():
+            raise ValueError("mismatched fixture IDs")
+        self.by_image = {row["image_path"]: responses[key] for key, row in inputs.items()}
+        if len(self.by_image) != len(inputs):
+            raise ValueError("use a unique symbolic image path per fixture")
+
+    def segment(self, sample, prompt, roi=None):
+        boxes = self.by_image[sample.image_path]["sam"][prompt]
+        return [Candidate(f"c{i:02}", tuple(box), 1.0) for i, box in enumerate(boxes, 1)]
+
+    def ask(self, images, instruction, schema):
+        if schema == "review":
+            schema = {2: "review_full", 3: "review_crop"}[len(images)]
+        return Reply(self.by_image[images[0]][schema], 0, 0, 0.0)

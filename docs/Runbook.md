@@ -27,7 +27,7 @@ python -m cv_agent compare data/demo_inputs.jsonl data/demo_truth.jsonl runs/my-
 - Pillow 未安装时会跳过三项图像读写测试。安装像素工具可执行 `python -m pip install -r requirements-vision.txt`。
 - 单独评分使用四个手工构造样本，应得 TP 3、FP 3、FN 1、F1 0.60、MAE 0.50。`python -m cv_agent demo` 会重建 data/demo_*，单元测试只写临时目录。
 - replay 无参数时打印一次配对复核。给新目录时生成四组脚本预测、轨迹和失败清单。模拟路径不指向真实图片，模拟预测与上面的手工框不同，四行 F1 为 0 属预期。重复运行请换新的运行目录，防止误覆盖。
-- compare 只读入已保存的预测与真值，在本次运行目录生成 summary.json。标记为 simulation 的运行没有实验意义。
+- compare 用输入、真值、保存的预测和轨迹复算，在运行目录生成汇总 summary.json 与逐样本诊断 cases.jsonl。用[六个手写场景](Agent-Eval.md)可检查裁剪胜负和漏检。标记为 simulation 的运行仅用于程序验证。
 
 ## 三人各自的第一项交付
 

@@ -45,6 +45,8 @@ python -m cv_agent replay runs/b-vlm --method direct
 python -m cv_agent replay runs/c-agent --method agent
 ```
 
+开发 Agent 时可按[开发顺序与六个离线场景](docs/Agent-Eval.md)检查提前退出、过滤误检、裁剪救回与误删，再用真实样本联调。
+
 ## 模块之间如何协作
 
 ```text
