@@ -8,6 +8,14 @@
 
 纯协议和模拟只需 Python 3.10+。安装 Pillow 后可再测掩码、像素裁剪与合成图数据导出，实测 Python 3.12 + Pillow 13。用 `python -c "import sys;print(sys.executable)"` 确认终端和 IDE 指向同一个环境。
 
+在独立环境执行 `python -m pip install -e ".[dev,vision]"` 后，`cv-agent` 等价于 `python -m cv_agent`。打包配置遵循 [setuptools 项目配置](https://setuptools.pypa.io/en/latest/userguide/quickstart.html)。只安装 wheel 时，先在空工作目录运行 `cv-agent demo` 生成本地 data/ 样例，之后再运行批量 replay。不要在已有自定义 demo 文件的目录重复生成。
+
+### 参数和版本管理
+
+共享预设使用 JSON，保留 Python 3.10 的标准库离线能力。下方命令中的路径、版本标记、权重均需按实际环境填写。加入 `--dry-run` 只预览参数，省略它会实际执行。显式 CLI 参数覆盖同名预设。预设只接受项目定义的字段，不接受 API Key、端点或上传授权。
+
+每次运行都使用新目录。config.json 中的 source 记录 Python 版本、本仓库提交号与工作区是否有未提交修改。未从 Git 工作副本运行时，提交号可为 null。正式汇报请保留干净的代码提交、实际版本标签、冻结预设、SAM 3 代码和权重版本、数据清单摘要，并另存执行环境的依赖清单。不要提交真实图片、权重、账单或 API 凭据。
+
 ```bash
 python -m unittest discover -v
 python -m cv_agent evaluate data/demo_inputs.jsonl data/demo_truth.jsonl data/demo_pred.jsonl
@@ -34,7 +42,7 @@ python -m cv_agent compare data/demo_inputs.jsonl data/demo_truth.jsonl runs/my-
 从 [D³ 官方仓库](https://github.com/shikras/d-cube) 按说明准备图像、可信的原始 PKL 标注和 d_cube 工具包，另需 Pillow。工具包加载 pickle，只使用可信来源。参考 [组内描述文档](https://github.com/shikras/d-cube/blob/main/doc.md) 和 [实际标注读取逻辑](https://github.com/shikras/d-cube/blob/main/d_cube/d3.py)。示例中的版本号需换成实际版本或下载日期。
 
 ```bash
-python -m cv_agent prepare datasets/images datasets/annotations datasets/fixed --version D3_VERSION --dev 10 --test 50 --seed 42
+python -m cv_agent prepare datasets/images datasets/annotations datasets/fixed --version D3_VERSION --config configs/d3.json
 ```
 
 只生成一次 fixed。**fixed/pilot 是从 fixed/dev 抽出的三对联调样本**，零、单、多目标各一对。默认合计开发 30 对、测试 150 对，联调样本已计入开发集。样本配额是组内提案。若不足会报错，调整前先查看跳过图片的原因。每次导出会检查图像是否可读及宽高，完整数据可能耗时。
@@ -47,7 +55,7 @@ python -m cv_agent prepare datasets/images datasets/annotations datasets/fixed -
 按 [官方安装和权重说明](https://github.com/facebookresearch/sam3#installation) 单独准备 GPU 环境。官方列出 Python 3.12+、PyTorch 2.7+、CUDA 12.6+，本适配器使用支持 BF16 的 CUDA GPU。使用获准访问的 SAM 3 图像权重、相应版本的 sam3 和 Pillow。只加载本地 checkpoint。替换示例路径和版本标记。
 
 ```bash
-python -m cv_agent run datasets/fixed/pilot/inputs.jsonl runs/pilot-sam --method sam_raw --checkpoint weights/sam3.pt --confidence 0.4 --nms 0.5 --revision PROJECT_AND_SAM_VERSION
+python -m cv_agent run datasets/fixed/pilot/inputs.jsonl runs/pilot-sam --config configs/pilot.json --method sam_raw --checkpoint weights/sam3.pt --revision PROJECT_AND_SAM_VERSION
 python -m cv_agent evaluate datasets/fixed/pilot/inputs.jsonl datasets/fixed/pilot/truth.jsonl runs/pilot-sam/predictions.jsonl
 ```
 
@@ -58,7 +66,7 @@ python -m cv_agent evaluate datasets/fixed/pilot/inputs.jsonl datasets/fixed/pil
 仅在获准把相应图片上传给服务商并确认费用后执行。设置环境变量 DASHSCOPE_API_KEY 与 QWEN_ENDPOINT，后者为所在工作空间完整的 HTTPS 地址，结尾是 /chat/completions。核对 [百炼视觉接口](https://help.aliyun.com/zh/model-studio/qwen-vl-compatible-with-openai) 和 [模型设置](https://help.aliyun.com/zh/model-studio/vision)。只使用可信的清单和端点。下例会发送清单中的所有图片，不需要 GPU。
 
 ```bash
-python -m cv_agent run datasets/fixed/pilot/inputs.jsonl runs/pilot-direct --method direct --model qwen3-vl-plus --revision PROJECT_VERSION --allow-upload
+python -m cv_agent run datasets/fixed/pilot/inputs.jsonl runs/pilot-direct --config configs/pilot.json --method direct --revision PROJECT_VERSION --allow-upload
 python -m cv_agent evaluate datasets/fixed/pilot/inputs.jsonl datasets/fixed/pilot/truth.jsonl runs/pilot-direct/predictions.jsonl
 ```
 
@@ -68,10 +76,10 @@ python -m cv_agent evaluate datasets/fixed/pilot/inputs.jsonl datasets/fixed/pil
 
 若要单独调试 Agent，可在下面的推理命令中使用 pilot 清单，指定新目录并将方法改成 `--method agent` 或 `--method agent_no_crop`。只跑单组会生成独立预测，四组运行才保存配对轨迹。
 
-在开发集联调成功后再冻结阈值、提示、模型快照及预算。下列数值仅示范参数位置，按实际配置替换。在测试集上运行一次统一调度，避免重复付费。
+在开发集联调成功后再冻结阈值、提示、模型快照及预算。按 pilot.json 的结构把确定的参数另存为 configs/frozen.json 并提交。当前没有真实开发集结果，因此未预填正式配置。在测试集上运行一次统一调度，避免重复付费。
 
 ```bash
-python -m cv_agent run datasets/fixed/test/inputs.jsonl runs/test-v1 --method all --checkpoint weights/sam3.pt --confidence 0.4 --nms 0.5 --model qwen3-vl-plus --revision PROJECT_AND_SAM_VERSION --allow-upload
+python -m cv_agent run datasets/fixed/test/inputs.jsonl runs/test-v1 --config configs/frozen.json --method all --checkpoint weights/sam3.pt --revision PROJECT_AND_SAM_VERSION --allow-upload
 python -m cv_agent compare datasets/fixed/test/inputs.jsonl datasets/fixed/test/truth.jsonl runs/test-v1
 ```
 

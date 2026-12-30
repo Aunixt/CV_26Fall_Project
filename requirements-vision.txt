@@ -1,2 +1,2 @@
-# Local pixel tools only. Install the D3 toolkit and SAM 3 in their own environments.
-Pillow>=10.1
+# Compatibility with the original install command. Run in the repository root.
+-e .[vision]

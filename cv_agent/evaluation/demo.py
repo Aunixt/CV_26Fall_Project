@@ -10,7 +10,7 @@ from cv_agent.evaluation.metrics import evaluate
 
 
 def demo(base=None):
-    base = Path(base) if base else Path(__file__).resolve().parents[2] / "data"
+    base = Path(base) if base else Path.cwd() / "data"
     base.mkdir(exist_ok=True)
     a = (0, 0, 20, 20)
     b = (60, 10, 90, 40)

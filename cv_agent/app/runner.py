@@ -1,8 +1,10 @@
 """File-based experiment runner. Predictors are supplied by the caller."""
 
+import subprocess
 from contextlib import ExitStack
 from dataclasses import asdict
 from pathlib import Path
+from platform import python_version
 
 from cv_agent.core.contracts import (
     MAX_TOOL_CALLS,
@@ -14,11 +16,32 @@ from cv_agent.core.contracts import (
 from cv_agent.core.io import dump, load_inputs
 
 
+def source_info():
+    """Record the checkout that contains this code, never an unrelated working directory."""
+    root = Path(__file__).resolve().parents[2]
+    meta = dict(python=python_version(), git_commit=None, git_dirty=None)
+    if not (root / ".git").exists():
+        return meta
+
+    def git(*args):
+        return subprocess.run(
+            ["git", *args], cwd=root, check=True, capture_output=True, timeout=5
+        ).stdout.strip()
+
+    try:
+        meta["git_commit"] = git("rev-parse", "--verify", "HEAD").decode("ascii")
+        meta["git_dirty"] = bool(git("status", "--porcelain"))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return meta
+
+
 def _start(inputs, out, config, **extra):
     info, samples = load_inputs(inputs)
+    source = source_info()
     folder = Path(out)
     folder.mkdir(parents=True, exist_ok=False)
-    meta = dict(config=config, **info, **extra)
+    meta = dict(config=config, source=source, **info, **extra)
     (folder / "config.json").write_text(dump(meta), encoding="utf8")
     return folder, samples
 

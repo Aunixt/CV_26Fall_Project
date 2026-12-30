@@ -24,7 +24,8 @@ def unique_object(items):
 
 
 class Qwen:
-    def __init__(self, model, endpoint, key, *, prompts):
+    def __init__(self, model, endpoint, key, *, prompts, temperature=0):
+        self.temperature = temperature
         self.prompts = dict(prompts)
         url = urlsplit(endpoint)
         if (
@@ -65,7 +66,7 @@ class Qwen:
         data = self._post(
             dict(
                 model=self.model,
-                temperature=0,
+                temperature=self.temperature,
                 stream=False,
                 enable_thinking=False,
                 messages=[{"role": "user", "content": content}],

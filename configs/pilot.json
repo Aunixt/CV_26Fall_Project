@@ -1,0 +1,7 @@
+{
+  "method": "all",
+  "confidence": 0.4,
+  "nms": 0.5,
+  "model": "qwen3-vl-plus",
+  "temperature": 0.0
+}

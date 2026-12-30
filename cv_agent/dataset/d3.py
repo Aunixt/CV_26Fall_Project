@@ -6,6 +6,7 @@ from dataclasses import asdict
 from pathlib import Path
 from random import Random
 
+from cv_agent.core.config import SPLIT_FIELDS, apply_preset
 from cv_agent.core.contracts import Sample
 from cv_agent.core.geometry import xywh
 from cv_agent.core.images import image_for
@@ -144,15 +145,20 @@ def export(data, root, out, version, dev, test, seed):
         folder = out / name
         folder.mkdir()
         inputs, truth = folder / "inputs.jsonl", folder / "truth.jsonl"
-        inputs.write_text("".join(dump(asdict(s)) + "\n" for s, _, _ in rows), encoding="utf8")
+        inputs.write_text(
+            "".join(dump(asdict(s)) + "\n" for s, _, _ in rows), encoding="utf8", newline="\n"
+        )
         truth.write_text(
             "".join(dump(dict(sample_id=s.sample_id, boxes=b)) + "\n" for s, b, _ in rows),
             encoding="utf8",
+            newline="\n",
         )
         meta = dict(
             source="shikras/d-cube",
             version=version,
             seed=seed,
+            dev_per_stratum=dev,
+            test_per_stratum=test,
             split=name,
             inputs_sha256=digest(inputs),
             truth_sha256=digest(truth),
@@ -169,10 +175,27 @@ def main(argv=None, *, prog=None):
     parser.add_argument("annotations", type=Path, help="trusted official PKL directory")
     parser.add_argument("out", type=Path)
     parser.add_argument("--version", required=True)
-    parser.add_argument("--dev", type=int, default=10, help="per stratum")
-    parser.add_argument("--test", type=int, default=50, help="per stratum")
-    parser.add_argument("--seed", type=int, default=42)
-    args = parser.parse_args(argv)
+    parser.add_argument("--config", type=Path, help="JSON split defaults")
+    parser.add_argument("--dry-run", action="store_true", help="show quotas without opening data")
+    parser.add_argument("--dev", type=int, help="per stratum")
+    parser.add_argument("--test", type=int, help="per stratum")
+    parser.add_argument("--seed", type=int)
+    args = apply_preset(
+        parser, parser.parse_args(argv), SPLIT_FIELDS, {"dev": 10, "test": 50, "seed": 42}
+    )
+    if args.dry_run:
+        print(
+            dump(
+                dict(
+                    dry_run=True,
+                    seed=args.seed,
+                    dev=args.dev * 3,
+                    test=args.test * 3,
+                    pilot_from_dev=3,
+                )
+            )
+        )
+        return
     from d_cube import D3
 
     dataset = D3(str(args.images), str(args.annotations))

@@ -4,9 +4,32 @@
 
 [安装与真实实验命令](docs/Runbook.md) · [分工、接口与实验设计](docs/Team-Plan.md) · [课程题目](docs/Agentic%20Visual%20Perception%20with%20Segmentation%20Foundation%20Models.md)
 
+## 首次加入项目
+
+从 [Aunixt/CV_26Fall_Project](https://github.com/Aunixt/CV_26Fall_Project) 克隆私有仓库。已有本地工作副本的成员直接在项目根目录操作。推荐 Python 3.12，以下命令在已激活的独立 Python 环境中执行。
+
+```bash
+python -m pip install -e ".[dev,vision]"
+python -m unittest discover -v
+cv-agent replay
+```
+
+[pyproject.toml](pyproject.toml) 管理 Python 包、命令入口和 Ruff。纯离线模拟可直接使用 `python -m cv_agent`，无需安装。vision 增加 Pillow，dev 增加 Ruff，report 增加 ReportLab。真实 SAM 3、CUDA 和 D³ 工具包按[运行手册](docs/Runbook.md)单独安装。
+
+## 实验参数
+
+[configs/d3.json](configs/d3.json) 管抽样种子和每层配额，[configs/pilot.json](configs/pilot.json) 管联调方法、SAM 置信度、NMS、VLM 名称和温度。两份配置可在没有 GPU 和密钥的机器上预览。
+
+```bash
+cv-agent prepare datasets/images datasets/annotations datasets/fixed --version D3_VERSION --config configs/d3.json --dry-run
+cv-agent run datasets/fixed/pilot/inputs.jsonl runs/pilot --config configs/pilot.json --dry-run
+```
+
+命令行显式传参优先于 JSON，最后才使用程序默认值。预览只检查参数，不读取图片或验证权重与连通性。云端调用必须显式传入 `--allow-upload`，环境变量名见 [.env.example](.env.example)。本地试验可使用 `configs/*.local.json`，不要把密钥放入配置。开发集调参完成后另存并提交冻结配置，保留 pilot 原案。
+
 ## 三个人分别从哪里开始
 
-在项目根目录执行命令。Python 3.10+ 即可跑离线模拟。需要读写图片时，安装 [Pillow](requirements-vision.txt)。每次模拟使用新的输出目录。
+在项目根目录执行命令。Python 3.10+ 即可跑离线模拟。每次模拟使用新的输出目录。
 
 | 负责人 | 日常修改范围 | 独立测试 |
 | --- | --- | --- |
@@ -48,7 +71,11 @@ docs/           课程文件、团队方案与运行手册
 
 ## 合并前联调
 
+建议每个任务单开短分支，如 `feat/vision-nms`、`feat/data-vlm`、`feat/agent-review`。从最新 main 创建分支，经 Pull Request 合并。改动公共接口时同步更新样例和测试，并请使用该接口的组员一起复核。
+
 ```bash
+ruff check .
+ruff format --check .
 python -m unittest discover -v
 python -m cv_agent replay runs/team-01
 python -m cv_agent compare data/demo_inputs.jsonl data/demo_truth.jsonl runs/team-01

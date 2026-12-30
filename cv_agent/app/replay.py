@@ -16,7 +16,9 @@ def main(argv=None, *, prog=None):
     parser.add_argument("--method", choices=(*METHODS, "all"), default="all")
     args = parser.parse_args(argv)
     if args.out:
-        inputs = Path(__file__).resolve().parents[2] / "data" / "demo_inputs.jsonl"
+        inputs = Path("data/demo_inputs.jsonl")
+        if not inputs.is_file():
+            parser.error("missing data/demo_inputs.jsonl, run 'python -m cv_agent demo' first")
         run(
             inputs,
             args.out,
